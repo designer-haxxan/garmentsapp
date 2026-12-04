@@ -6,6 +6,7 @@ import * as UI from '../core/ui.js';
 import { buildReceipt, toEscPos, toHTML } from './receipt.js';
 import { EscPos } from './escpos.js';
 import * as Raster from './raster.js';
+import { labelTemplate, labelSheetHTML, labelTSPL, LABEL_CSS, SAMPLE_PRODUCT } from './label.js';
 import { ensureFont, isRTL } from './raster.js';
 
 // Known ESC/POS BLE printer channels: [service, write characteristic]. Every service the app touches must be
@@ -47,6 +48,7 @@ export function capabilities() {
   const ios = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   return {
     webBluetooth: !!navigator.bluetooth && window.isSecureContext,
+    webUsb: !!navigator.usb && window.isSecureContext,
     android, ios,
     note: navigator.bluetooth
       ? (window.isSecureContext ? 'Web Bluetooth is available. Works with BLE (Bluetooth Low Energy) ESC/POS printers.' : 'Web Bluetooth requires HTTPS.')
@@ -198,14 +200,135 @@ export function printHTML(html, { page = 'auto', width = null, margin = '10mm' }
 async function output(bytesFn, htmlFn, width) {
   const method = getSettings().printer.method;
   if (method === 'bluetooth') return enqueue(async () => writeBytes(await bytesFn()));
+  if (method === 'usb') return enqueue(async () => writeUsb('receipt', await bytesFn()));
   if (method === 'rawbt') return rawbt(await bytesFn());
   return printHTML(htmlFn(), { width });
 }
 
-// Print labels. 'browser' prints the label sheet at exact label size (any printer, incl. USB label printers).
-// 'bluetooth' and 'rawbt' send TSPL label commands to a thermal label printer instead.
+// ---------- USB printers (WebUSB) ----------
+// Direct USB for printers with no Bluetooth: receipt printers such as the Black Copper BC-86AC (ESC/POS) and
+// label printers such as the Gainscha GS-2206T (TSPL). One USB printer per role, so a receipt printer and a
+// label printer can be connected at the same time. Works in Chrome/Edge on Android (OTG cable), ChromeOS and
+// Linux. On Windows the printer driver holds the USB interface, so WebUSB can only claim it after the driver is
+// replaced with WinUSB; most Windows setups should use browser print through the driver instead.
+const USB_PRINTER_CLASS = 7;
+const usb = { receipt: { dev: null, out: null }, label: { dev: null, out: null } };
+const slot = (role) => usb[role] || usb.receipt;
+const saved = (role) => getSettings().printer.usb?.[role] || {};
+
+export const usbSupported = () => !!navigator.usb && window.isSecureContext;
+export const usbConnected = (role = 'label') => !!(slot(role).dev?.opened && slot(role).out);
+export const usbName = (role = 'label') => (usbConnected(role) ? slot(role).dev.productName || saved(role).name || 'USB printer' : '');
+
+function usbError(e) {
+  switch (e?.name) {
+    case 'NotFoundError': return new AppError('No USB printer selected, or none was found. Plug it in, switch it on and try again.');
+    case 'SecurityError':
+    case 'NetworkError':
+    case 'InvalidStateError':
+      return new AppError('The USB printer is busy or its driver has locked it. Close other programs that use it. On Windows the printer driver blocks the browser: choose "Browser print" and select the printer in the print dialog.');
+    default: return e instanceof AppError ? e : new AppError(e?.message || String(e));
+  }
+}
+
+async function openUsb(role, dev) {
+  const sl = slot(role);
+  try {
+    await dev.open();
+    if (dev.configuration === null) await dev.selectConfiguration(1);
+    // Prefer a printer-class (7) interface; otherwise take the first one with a bulk OUT endpoint.
+    let found = null;
+    for (const iface of dev.configuration.interfaces) {
+      for (const alt of iface.alternates) {
+        const ep = alt.endpoints.find((x) => x.direction === 'out' && x.type === 'bulk');
+        if (!ep) continue;
+        if (alt.interfaceClass === USB_PRINTER_CLASS) { found = { iface, alt, ep }; break; }
+        found = found || { iface, alt, ep };
+      }
+      if (found?.alt.interfaceClass === USB_PRINTER_CLASS) break;
+    }
+    if (!found) throw new AppError('No printer data channel found on this USB device.');
+    await dev.claimInterface(found.iface.interfaceNumber);
+    if (found.alt.alternateSetting) await dev.selectAlternateInterface(found.iface.interfaceNumber, found.alt.alternateSetting);
+    sl.dev = dev;
+    sl.out = { number: found.ep.endpointNumber, packet: found.ep.packetSize || 64 };
+    saveSettings({ printer: { usb: { [role]: { name: dev.productName || 'USB printer', vid: dev.vendorId, pid: dev.productId } } } });
+    document.dispatchEvent(new CustomEvent('printer:changed'));
+  } catch (e) {
+    try { await dev.close(); } catch { /* not open */ }
+    throw usbError(e);
+  }
+}
+
+// Must be called from a real click/tap (the browser shows its device picker).
+export async function connectUsb(role = 'label') {
+  if (!usbSupported()) throw new AppError('This browser cannot talk to USB printers (WebUSB). Use Chrome or Edge over HTTPS, or choose Browser print.');
+  let dev;
+  try { dev = await navigator.usb.requestDevice({ filters: [{ classCode: USB_PRINTER_CLASS }] }); } catch (e) { throw usbError(e); }
+  const other = role === 'label' ? 'receipt' : 'label';
+  if (usb[other].dev === dev) throw new AppError('That USB printer is already used for ' + (other === 'label' ? 'labels' : 'receipts') + '. Pick the other printer.');
+  const sl = slot(role);
+  if (sl.dev && sl.dev !== dev) { try { await sl.dev.close(); } catch { /* ignore */ } }
+  await openUsb(role, dev);
+  return usbName(role);
+}
+
+// Reconnect to the printer chosen earlier without the picker (the browser remembers the permission).
+export async function reconnectUsb(role = 'label') {
+  if (usbConnected(role)) return true;
+  const { vid, pid } = saved(role);
+  if (!usbSupported() || !vid) return false;
+  try {
+    const dev = (await navigator.usb.getDevices()).find((d) => d.vendorId === vid && d.productId === pid && d !== usb[role === 'label' ? 'receipt' : 'label'].dev);
+    if (!dev) return false;
+    await openUsb(role, dev);
+    return true;
+  } catch (e) { console.warn('USB printer reconnect failed:', e); return false; }
+}
+
+export async function disconnectUsb(role = 'label') {
+  const sl = slot(role);
+  try { await sl.dev?.close(); } catch { /* ignore */ }
+  sl.dev = null; sl.out = null;
+  saveSettings({ printer: { usb: { [role]: { name: '', vid: 0, pid: 0 } } } });
+  document.dispatchEvent(new CustomEvent('printer:changed'));
+}
+
+if (navigator.usb) {
+  navigator.usb.addEventListener('disconnect', (e) => {
+    for (const sl of Object.values(usb)) if (sl.dev === e.device) { sl.dev = null; sl.out = null; }
+    document.dispatchEvent(new CustomEvent('printer:changed'));
+  });
+}
+
+async function writeUsb(role, bytes) {
+  const sl = slot(role);
+  if (!usbConnected(role) && !(await reconnectUsb(role))) {
+    throw new AppError(`USB ${role === 'label' ? 'label' : 'receipt'} printer is not connected. Connect it in Settings → ${role === 'label' ? 'Label printer' : 'Receipt printer'}.`);
+  }
+  // Whole multiples of the endpoint packet size, so the printer sees an uninterrupted stream.
+  const size = Math.max(sl.out.packet, Math.floor(16384 / sl.out.packet) * sl.out.packet);
+  try {
+    for (let i = 0; i < bytes.length; i += size) {
+      const res = await sl.dev.transferOut(sl.out.number, bytes.slice(i, i + size));
+      if (res.status === 'stall') { await sl.dev.clearHalt('out', sl.out.number); throw new AppError('The printer stalled. Check the paper and try again.'); }
+    }
+  } catch (e) { throw usbError(e); }
+}
+
+// Which transport labels use: the dedicated label setting, or the receipt method when it is "auto".
+// A receipt printer on USB speaks ESC/POS, not label commands, so "auto" then falls back to browser print.
+export function labelMethod() {
+  const p = getSettings().printer;
+  if (!p.labelMethod || p.labelMethod === 'auto') return p.method === 'usb' ? 'browser' : p.method;
+  return p.labelMethod;
+}
+
+// Print labels. 'browser' prints the label sheet at exact label size (any printer, incl. USB label printers
+// through their Windows driver). 'usb', 'bluetooth' and 'rawbt' send TSPL commands to a thermal label printer.
 export async function printLabels({ html, tspl, w, h }) {
-  const method = getSettings().printer.method;
+  const method = labelMethod();
+  if (method === 'usb') return enqueue(async () => writeUsb('label', tspl()));
   if (method === 'bluetooth') return enqueue(() => writeBytes(tspl()));
   if (method === 'rawbt') return rawbt(tspl());
   return printHTML(html(), { page: `${w}mm ${h}mm`, margin: '0' });
@@ -247,3 +370,12 @@ export async function testPrint() {
   await output(bytes, () => html, s.printer.width);
 }
 
+
+// Prints one sample label with the saved label design through the chosen label method, so the printer, the
+// label size and the barcode can be checked without picking products first.
+export async function testLabel() {
+  const tpl = labelTemplate();
+  const items = [{ product: SAMPLE_PRODUCT, copies: 1 }];
+  const html = () => `<style>${LABEL_CSS}</style>${labelSheetHTML(items, tpl)}`;
+  await printLabels({ html, tspl: () => labelTSPL(items, tpl), w: tpl.w, h: tpl.h });
+}

@@ -4,13 +4,19 @@
 // Layout: a top row (product text on the left, price on the right) and the barcode filling the rest.
 import { esc, fmtNum } from '../core/utils.js';
 import { getSettings } from '../core/settings.js';
-import { normaliseEan13, ean13Svg, tsplEan13 } from './barcode.js';
+import { normaliseEan13, ean13Svg, tsplEan13, ean13CheckDigit } from './barcode.js';
 import { asciiSafe } from './escpos.js';
 import { sectionName } from '../garment/presets.js';
 
 export const DEFAULT_LABEL = {
   size: '50x25', w: 50, h: 25, scale: 100, border: true, shopName: '', copies: 1,
   fields: { shop: true, brand: false, style: true, gender: false, color: true, size: true, sku: false, price: true, barcode: true },
+};
+
+// Sample tag for the designer preview and the printer test label (the barcode is a valid EAN-13).
+export const SAMPLE_PRODUCT = {
+  id: 'sample', name: 'Printed Cotton Frock - Pink - 4Y', styleName: 'Printed Cotton Frock', brand: 'Bazaar',
+  gender: 'kids', color: 'Pink', size: '4Y', sku: 'FRK-PNK-4Y', barcode: '890000000001' + ean13CheckDigit('890000000001'), salePrice: 1250,
 };
 
 // Font size (pt) of each line kind at 100 % scale.

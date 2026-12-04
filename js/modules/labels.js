@@ -5,17 +5,14 @@ import { esc, debounce } from '../core/utils.js';
 import { saveSettings, getSettings } from '../core/settings.js';
 import * as Catalog from '../services/catalog.js';
 import * as Printer from '../printer/printer.js';
-import { labelTemplate, labelHTML, labelSheetHTML, labelTSPL, LABEL_CSS, DEFAULT_LABEL, fmtPrice } from '../printer/label.js';
-import { ean13CheckDigit } from '../printer/barcode.js';
+import { labelTemplate, labelHTML, labelSheetHTML, labelTSPL, LABEL_CSS, DEFAULT_LABEL, fmtPrice, SAMPLE_PRODUCT } from '../printer/label.js';
 import { LABEL_SIZES, SECTIONS } from '../garment/presets.js';
 
 const $ = window.jQuery;
 const MM = 3.7795; // CSS pixels per millimetre
 
 // Sample tag for the preview when nothing is in the print list yet (the barcode is a valid EAN-13).
-const SAMPLE_BARCODE = (() => { const b = '890000000001'; return b + ean13CheckDigit(b); })();
-const SAMPLE = { id: 'sample', name: 'Printed Cotton Frock - Pink - 4Y', styleName: 'Printed Cotton Frock', brand: 'Bazaar',
-  gender: 'kids', color: 'Pink', size: '4Y', sku: 'FRK-PNK-4Y', barcode: SAMPLE_BARCODE, salePrice: 1250 };
+const SAMPLE = SAMPLE_PRODUCT;
 const FIELDS = [['shop', 'Shop name'], ['brand', 'Brand'], ['style', 'Style name'], ['gender', 'Section'], ['color', 'Colour'], ['size', 'Size'], ['sku', 'SKU'], ['price', 'Price'], ['barcode', 'Barcode']];
 
 let $root = null; let tpl = null; let items = []; let saveTimer = null; let onResize = null;
@@ -36,10 +33,12 @@ const labelCount = () => printList().reduce((n, i) => n + (Number(i.copies) || 1
 function layout() {
   const isCustom = tpl.size === 'custom';
   const sizeOpts = LABEL_SIZES.map((s) => `<option value="${s.id}" ${s.id === tpl.size ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
-  const method = getSettings().printer.method;
+  const method = Printer.labelMethod();
   const hint = method === 'browser'
-    ? 'Browser print: in the print dialog pick your label printer, set the paper size to the label size and scale to 100% with no margins.'
-    : 'Sends TSPL label commands to a Bluetooth or RawBT label printer (TSC, Xprinter, Gprinter and similar). Connect the printer in Settings → Printer.';
+    ? 'Browser print: in the print dialog pick your label printer (for example Gainscha GS-2206T), set the paper size to the label size and scale to 100% with no margins.'
+    : method === 'usb'
+      ? 'Sends TSPL label commands straight to the USB label printer (Gainscha, TSC, Xprinter, Gprinter and similar). Connect it in Settings → Label printer.'
+      : 'Sends TSPL label commands to a Bluetooth or RawBT label printer (TSC, Xprinter, Gprinter and similar). Connect the printer in Settings → Printer.';
   return `<div class="lbl-designer">
     <div class="lbl-grid">
       <section class="panel design-panel">

@@ -12,7 +12,9 @@ export const DEFAULT_SETTINGS = {
   allowNegativeStock: false,
   updatePurchasePrice: true,
   prefixes: { sale: 'SALE', purchase: 'PUR', saleReturn: 'SRN', purchaseReturn: 'PRN', receipt: 'RCV', payment: 'PAY', transfer: 'TRF', adjustment: 'ADJ' },
-  printer: { method: 'browser', width: 58, autoPrint: false, copies: 1, chunkSize: 20, imageMode: 'gsv0', deviceName: '', deviceId: '' },
+  printer: { method: 'browser', width: 58, autoPrint: false, copies: 1, chunkSize: 20, imageMode: 'gsv0', deviceName: '', deviceId: '',
+    // Labels: 'auto' follows the receipt method above; 'browser' or 'usb' send labels to a dedicated label printer.
+    labelMethod: 'auto', usb: { receipt: { name: '', vid: 0, pid: 0 }, label: { name: '', vid: 0, pid: 0 } } },
   theme: 'auto',
   register: 'Main',
 };

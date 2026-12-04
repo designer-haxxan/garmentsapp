@@ -49,6 +49,7 @@ export default {
           <div class="col-12"><label class="form-label">Print method</label><select name="method" class="form-select">
             <option value="browser" ${s.printer.method === 'browser' ? 'selected' : ''}>Browser print dialog (any printer, PDF, AirPrint)</option>
             <option value="bluetooth" ${s.printer.method === 'bluetooth' ? 'selected' : ''} ${cap.webBluetooth ? '' : 'disabled'}>Bluetooth ESC/POS printer (Web Bluetooth, BLE)${cap.webBluetooth ? '' : ' — not supported here'}</option>
+            <option value="usb" ${s.printer.method === 'usb' ? 'selected' : ''} ${cap.webUsb ? '' : 'disabled'}>USB ESC/POS printer (direct, e.g. Black Copper BC-86AC)${cap.webUsb ? '' : ' — not supported here'}</option>
             <option value="rawbt" ${s.printer.method === 'rawbt' ? 'selected' : ''}>RawBT app (Android, Classic Bluetooth printers)</option></select></div>
           <div class="col-6"><label class="form-label">Paper width</label><select name="width" class="form-select"><option value="58" ${s.printer.width == 58 ? 'selected' : ''}>58 mm (32 chars)</option><option value="80" ${s.printer.width == 80 ? 'selected' : ''}>80 mm (48 chars)</option></select></div>
           <div class="col-6"><label class="form-label">Copies</label><input name="copies" type="number" min="1" max="5" class="form-control" value="${s.printer.copies || 1}"></div>
@@ -61,6 +62,11 @@ export default {
           <select class="form-select f-chunk">${Object.entries(Printer.CHUNK_SIZES).map(([v, l]) => `<option value="${v}" ${Number(s.printer.chunkSize || 20) === Number(v) ? 'selected' : ''}>${l}</option>`).join('')}</select>
           <div class="form-text">If receipts come out cut off or garbled, choose Safe.</div>
         </div>
+        <div class="usb-r-box mt-3 ${s.printer.method === 'usb' ? '' : 'd-none'}">
+          <div class="d-flex align-items-center gap-2 mb-2"><i class="bi bi-usb-plug"></i><span class="usb-r-status small flex-grow-1"></span></div>
+          <div class="d-flex gap-2"><button class="btn btn-outline-primary btn-usb-connect" data-role="receipt">Connect USB printer</button><button class="btn btn-outline-secondary btn-usb-disconnect" data-role="receipt">Disconnect</button></div>
+          <div class="form-text">For 80 mm ESC/POS receipt printers with a USB cable (Black Copper BC-86AC, Xprinter, Epson-compatible). Choose 80 mm paper width. Works in Chrome or Edge on Android (OTG cable), ChromeOS and Linux. On Windows the printer driver blocks direct USB, so choose Browser print there and pick the printer in the print dialog.</div>
+        </div>
         <div class="rawbt-box small text-body-secondary mt-2 ${s.printer.method === 'rawbt' ? '' : 'd-none'}">Install the free <b>RawBT</b> app from Google Play, pair your printer in RawBT, then print from here. Receipts are sent as ESC/POS data.</div>
         <div class="img-box mt-3 ${s.printer.method === 'browser' ? 'd-none' : ''}">
           <label class="form-label">Urdu printing mode</label>
@@ -70,6 +76,20 @@ export default {
           <div class="form-text">Urdu is printed as an image. If Test print shows blank space or garbage where Urdu should be, switch to Compatibility.</div>
         </div>
         <button class="btn btn-outline-secondary mt-3 btn-test"><i class="bi bi-printer me-1"></i>Test print (incl. Urdu)</button>`)}
+      ${section('Label printer', 'upc-scan', `
+        <p class="small text-body-secondary">For barcode label printers such as the <b>Gainscha GS-2206T</b> (USB / Ethernet, no Bluetooth). Receipts keep using the receipt printer above.</p>
+        <label class="form-label">Print labels with</label>
+        <select class="form-select f-labelmethod">
+          <option value="auto" ${(s.printer.labelMethod || 'auto') === 'auto' ? 'selected' : ''}>Same as receipt printer</option>
+          <option value="browser" ${s.printer.labelMethod === 'browser' ? 'selected' : ''}>Browser print (printer driver) — recommended on Windows</option>
+          <option value="usb" ${s.printer.labelMethod === 'usb' ? 'selected' : ''} ${cap.webUsb ? '' : 'disabled'}>USB label printer (direct TSPL)${cap.webUsb ? '' : ' — not supported here'}</option></select>
+        <div class="usb-box mt-3 ${s.printer.labelMethod === 'usb' ? '' : 'd-none'}">
+          <div class="d-flex align-items-center gap-2 mb-2"><i class="bi bi-usb-plug"></i><span class="usb-status small flex-grow-1"></span></div>
+          <div class="d-flex gap-2"><button class="btn btn-outline-primary btn-usb-connect" data-role="label">Connect USB printer</button><button class="btn btn-outline-secondary btn-usb-disconnect" data-role="label">Disconnect</button></div>
+          <div class="form-text">Works in Chrome or Edge on Android (OTG cable), ChromeOS and Linux. On Windows the printer driver blocks direct USB, so choose Browser print there.</div>
+        </div>
+        <div class="alert alert-info small py-2 mt-3 mb-0"><b>Using the GS-2206T on Windows:</b> install the Gainscha driver, pick <b>Browser print</b>, then in the print dialog choose the printer, set the paper size to your label size, margins <i>None</i> and scale <i>100%</i>. Ethernet cannot be used from a web app; use the USB cable.</div>
+        <button class="btn btn-outline-secondary mt-3 btn-test-label"><i class="bi bi-upc me-1"></i>Print test label</button>`)}
       ${section('My account', 'person-circle', `<div class="mb-2"><b>${esc(u.username)}</b><div class="small text-body-secondary">${esc(Auth.ROLES[u.role] || u.role)}</div></div>
         <div class="small">Session valid until <b>${esc(fmtDateTime(new Date(Auth.expiresAt()).toISOString()))}</b>. After that, sign in again while online.</div>
         <div class="small mt-1">Device ID: <code class="user-select-all">${esc(Auth.deviceId())}</code></div>
@@ -109,7 +129,15 @@ export default {
     });
     const btStatus = () => $el.find('.bt-status').text(Printer.isConnected() ? `Connected: ${Printer.connectedName()}` : getSettings().printer.deviceName ? `Not connected (last: ${getSettings().printer.deviceName})` : 'No printer connected');
     btStatus();
-    const onPrinter = () => btStatus();
+    const usbLine = (role) => {
+      const last = getSettings().printer.usb?.[role]?.name;
+      return Printer.usbConnected(role) ? `Connected: ${Printer.usbName(role)}` : last ? `Not connected (last: ${last})` : 'No USB printer connected';
+    };
+    const usbStatus = () => { $el.find('.usb-status').text(usbLine('label')); $el.find('.usb-r-status').text(usbLine('receipt')); };
+    usbStatus();
+    if (s.printer.labelMethod === 'usb') Printer.reconnectUsb('label').then(usbStatus);
+    if (s.printer.method === 'usb') Printer.reconnectUsb('receipt').then(usbStatus);
+    const onPrinter = () => { btStatus(); usbStatus(); };
     document.addEventListener('printer:changed', onPrinter);
     this._off = () => document.removeEventListener('printer:changed', onPrinter);
     $el.on('change', '.f-printer', (e) => {
@@ -118,12 +146,22 @@ export default {
       saveSettings({ printer: { method: f.method.value, width: Number(f.width.value), autoPrint: f.autoPrint.checked, copies } });
       $el.find('.bt-box').toggleClass('d-none', f.method.value !== 'bluetooth');
       $el.find('.rawbt-box').toggleClass('d-none', f.method.value !== 'rawbt');
+      $el.find('.usb-r-box').toggleClass('d-none', f.method.value !== 'usb');
+      if (f.method.value === 'usb') Printer.reconnectUsb('receipt').then(usbStatus);
       $el.find('.img-box').toggleClass('d-none', f.method.value === 'browser');
     });
     $el.on('change', '.f-imgmode', function () { saveSettings({ printer: { imageMode: this.value } }); UI.toast('Urdu printing mode saved'); });
     $el.on('change', '.f-chunk', function () { saveSettings({ printer: { chunkSize: Number(this.value) } }); UI.toast('Printer speed saved'); });
     $el.on('click', '.btn-bt-connect', async () => { try { const n = await Printer.connectBluetooth(); UI.toast(`Connected to ${n || 'printer'}`); } catch (e) { UI.toastError(e); } btStatus(); });
     $el.on('click', '.btn-bt-disconnect', () => { Printer.disconnect(); btStatus(); });
+    $el.on('change', '.f-labelmethod', function () {
+      saveSettings({ printer: { labelMethod: this.value } });
+      $el.find('.usb-box').toggleClass('d-none', this.value !== 'usb');
+      if (this.value === 'usb') Printer.reconnectUsb('label').then(usbStatus);
+    });
+    $el.on('click', '.btn-usb-connect', async function () { try { const n = await Printer.connectUsb(this.dataset.role); UI.toast(`Connected to ${n || 'USB printer'}`); } catch (e) { UI.toastError(e); } usbStatus(); });
+    $el.on('click', '.btn-usb-disconnect', async function () { await Printer.disconnectUsb(this.dataset.role); usbStatus(); });
+    $el.on('click', '.btn-test-label', async () => { try { await Printer.testLabel(); } catch (e) { UI.toastError(e); } });
     const camState = async () => {
       const st = await Scanner.cameraPermission();
       $el.find('.cam-state').text({ granted: 'Allowed', denied: 'Blocked', prompt: 'Not asked yet', unknown: 'Unknown' }[st] || st)
