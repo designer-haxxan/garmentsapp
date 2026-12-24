@@ -45,7 +45,8 @@ export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ESC_MAP[c])
 
 export function debounce(fn, ms = 200) {
   let t;
-  return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
+  // A regular function, so jQuery handlers keep `this` (the element) when they run after the delay.
+  return function debounced(...args) { clearTimeout(t); t = setTimeout(() => fn.apply(this, args), ms); };
 }
 
 export function downloadFile(filename, content, mime = 'application/octet-stream') {

@@ -33,7 +33,7 @@ export async function editProduct(product = null, prefill = {}) {
       <div class="col-12"><label class="form-label">Product name *</label><input name="name" class="form-control" required maxlength="150" value="${esc(p.name)}"></div>
       <div class="col-6 col-md-4"><label class="form-label">SKU / code</label><input name="sku" class="form-control" value="${esc(p.sku)}"></div>
       <div class="col-6 col-md-4"><label class="form-label">Barcode</label><div class="input-group">
-        <input name="barcode" class="form-control" value="${esc(p.barcode)}" inputmode="numeric">
+        <input name="barcode" class="form-control" value="${esc(p.barcode)}" autocomplete="off">
         <button type="button" class="btn btn-outline-secondary btn-scan-bc" title="Scan" aria-label="Scan barcode"><i class="bi bi-upc-scan"></i></button>
         <button type="button" class="btn btn-outline-secondary btn-gen-bc" title="Generate" aria-label="Generate barcode"><i class="bi bi-magic"></i></button></div></div>
       <div class="col-6 col-md-2"><label class="form-label">Category</label><select name="categoryId" class="form-select"><option value="">—</option>${UI.options(cats, p.categoryId)}</select></div>

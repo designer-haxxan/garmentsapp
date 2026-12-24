@@ -4,7 +4,7 @@
 // Layout: a top row (product text on the left, price on the right) and the barcode filling the rest.
 import { esc, fmtNum } from '../core/utils.js';
 import { getSettings } from '../core/settings.js';
-import { normaliseEan13, ean13Svg, tsplEan13, ean13CheckDigit } from './barcode.js';
+import { barcodeKind, barcodeSvg, tsplBarcode, ean13CheckDigit } from './barcode.js';
 import { asciiSafe } from './escpos.js';
 import { sectionName } from '../garment/presets.js';
 
@@ -54,7 +54,8 @@ export function labelLines(p, tpl) {
   return out;
 }
 
-const showBarcode = (p, tpl) => tpl.fields.barcode && normaliseEan13(p.barcode);
+// Any usable code prints: EAN-13 as is, everything else (short codes like 0045, letters and digits) as Code 128.
+const showBarcode = (p, tpl) => !!tpl.fields.barcode && !!barcodeKind(p.barcode);
 
 // One label as HTML. The size is in millimetres, so the preview and the printed label match.
 export function labelHTML(p, tpl = labelTemplate()) {
@@ -64,7 +65,7 @@ export function labelHTML(p, tpl = labelTemplate()) {
     .map((l) => `<div class="lbl-${l.kind}" style="font-size:${(FONT[l.kind] * k).toFixed(2)}pt">${esc(l.text)}</div>`).join('');
   const price = lines.filter((l) => l.kind === 'price')
     .map((l) => `<div class="lbl-price" style="font-size:${(FONT.price * k).toFixed(2)}pt">${esc(l.text)}</div>`).join('');
-  const bc = showBarcode(p, tpl) ? `<div class="lbl-bc">${ean13Svg(p.barcode)}</div>` : '';
+  const bc = showBarcode(p, tpl) ? `<div class="lbl-bc">${barcodeSvg(p.barcode)}</div>` : '';
   return `<div class="lbl ${tpl.border ? 'lbl-b' : ''}" style="width:${tpl.w}mm;height:${tpl.h}mm">
     <div class="lbl-top"><div class="lbl-info">${info}</div>${price ? `<div class="lbl-prices">${price}</div>` : ''}</div>${bc}</div>`;
 }
@@ -112,13 +113,10 @@ export function labelTSPL(items, tpl = labelTemplate()) {
         y += Math.round((CHAR_H[font] + 4) * k);
       }
       if (priceText) block.push(`TEXT ${W - pad - priceW},6,"${priceFont}",0,1,1,"${priceText}"`);
-      const bcCode = showBarcode(product, tpl) ? normaliseEan13(product.barcode) : null;
-      if (bcCode) {
-        const narrow = 2;
-        const bcW = 95 * narrow;
-        const bx = Math.max(pad, Math.round((W - bcW) / 2));
+      if (showBarcode(product, tpl)) {
         const bcH = Math.max(40, H - y - 24);
-        block.push(tsplEan13(bx, y + 2, bcCode, { height: bcH, narrow }));
+        const bc = tsplBarcode(0, y + 2, product.barcode, { height: bcH, narrow: 2, maxWidth: W - 2 * pad });
+        if (bc) block.push(bc.cmd(Math.max(pad, Math.round((W - bc.width) / 2))));
       }
       block.push('PRINT 1,1');
       cmds.push(...block);

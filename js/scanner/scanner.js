@@ -206,22 +206,68 @@ async function startFallback(handle) {
   return async () => { try { await scanner.stop(); scanner.clear(); } catch { /* ignore */ } };
 }
 
-/**
- * Detects keyboard-wedge (hardware/Bluetooth HID) scanners: rapid keystrokes ending with Enter,
- * typed while no input field has focus. Returns a detach function.
- */
-export function attachWedge(onCode) {
-  let buf = ''; let lastT = 0;
-  const onKey = (e) => {
-    const tag = (e.target.tagName || '').toLowerCase();
-    if (['input', 'textarea', 'select'].includes(tag) || e.target.isContentEditable) return;
-    if (document.querySelector('.modal.show')) return;
+// ---------- Hardware (keyboard-wedge) scanners ----------
+// A USB or Bluetooth scanner types the code like a very fast keyboard and ends with Enter (or Tab). Three cases:
+//  1. A text box has focus: the code is typed into it. We only stop the Enter from submitting a form too early.
+//  2. A page registered a handler with attachWedge() (New Sale): it gets the code.
+//  3. Nothing is focused: the code goes into the open form's barcode box, or the page's search box, instead of
+//     being lost.
+const consumers = [];
+const TEXT_TYPES = ['', 'text', 'search', 'number', 'tel', 'url', 'email', 'password'];
+const isTextBox = (el) => !!el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && TEXT_TYPES.includes(el.type)) || el.isContentEditable);
+const visible = (el) => !!el && el.offsetParent !== null && !el.disabled && !el.readOnly;
+
+// Puts the code into a text box the way typing would, so every page's own listeners react.
+function fillBox(el, code, { submit = false } = {}) {
+  el.focus();
+  const setter = Object.getOwnPropertyDescriptor(el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value')?.set;
+  if (setter) setter.call(el, code); else el.value = code;
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+  if (submit) el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+}
+
+// Where a code goes when no text box has focus. Returns true when something took it.
+function routeScan(code) {
+  const modal = document.querySelector('.modal.show');
+  const scope = modal || document;
+  const bc = [...scope.querySelectorAll('input[name=barcode]')].find(visible);
+  if (bc) { fillBox(bc, code); UI.toast(`Barcode ${code}`, 'success', 900); return true; }
+  if (modal) return false;
+  const top = consumers[consumers.length - 1];
+  if (top) { top(code); return true; }
+  const search = [...document.querySelectorAll('input[type=search], .pos-q, .q, .lq')].find(visible);
+  if (search) { fillBox(search, code, { submit: true }); return true; }
+  return false;
+}
+
+let installed = false;
+export function installWedge() {
+  if (installed) return;
+  installed = true;
+  let buf = ''; let first = 0; let last = 0;
+  document.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     const now = Date.now();
-    if (now - lastT > 60) buf = '';
-    lastT = now;
-    if (e.key === 'Enter') { if (buf.length >= 3) { e.preventDefault(); onCode(buf); } buf = ''; return; }
-    if (e.key.length === 1) buf += e.key;
-  };
-  document.addEventListener('keydown', onKey);
-  return () => document.removeEventListener('keydown', onKey);
+    // A pause between keys means a person is typing, not a scanner: start over.
+    if (now - last > 120) { buf = ''; first = now; }
+    last = now;
+    if (e.key.length === 1) { buf += e.key; return; }
+    if (e.key !== 'Enter' && e.key !== 'Tab') return;
+    const n = buf.length; const code = buf; buf = '';
+    // Scanner speed: at most about 70 ms per character on average (a person types far slower).
+    if (n < 4 || (now - first) / n > 70) return;
+    if (isTextBox(e.target)) {
+      if (e.key === 'Enter' && e.target.form) e.preventDefault(); // keep a scan from submitting the form early
+      return;
+    }
+    if (routeScan(code)) e.preventDefault();
+  }, true);
+}
+
+/** Registers a page handler for scans made while no text box has focus. Returns a detach function. */
+export function attachWedge(onCode) {
+  installWedge();
+  consumers.push(onCode);
+  return () => { const i = consumers.lastIndexOf(onCode); if (i >= 0) consumers.splice(i, 1); };
 }

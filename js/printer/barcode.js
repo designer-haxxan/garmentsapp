@@ -1,5 +1,6 @@
-// EAN-13 barcode encoder (the same format the shop already uses for generated product codes).
-// Produces the 95-module pattern (1 = bar, 0 = space), plus SVG and TSPL output for labels.
+// Barcode encoders for labels: EAN-13 (the format the shop generates) and Code 128 (any other code, such as
+// short codes like "0045" or letters and digits). Both produce a module pattern (1 = bar, 0 = space) plus SVG and
+// TSPL output. barcodeKind() picks the right one for a product code, so a label never loses its barcode.
 
 const L = ['0001101', '0011001', '0010011', '0111101', '0100011', '0110001', '0101111', '0111011', '0110111', '0001011'];
 const G = ['0100111', '0110011', '0011011', '0100001', '0011101', '0111001', '0000101', '0010001', '0001001', '0010111'];
@@ -61,4 +62,99 @@ export function tsplEan13(x, y, code, { height = 60, narrow = 2 } = {}) {
   const c = normaliseEan13(code);
   if (!c) return '';
   return `BARCODE ${x},${y},"EAN13",${height},1,0,${narrow},${narrow * 2},"${c}"`;
+}
+
+// ---------- Code 128 ----------
+// Bar/space widths of the 107 symbols (0-105 data, 103-105 start A/B/C, 106 stop).
+const C128 = ('212222 222122 222221 121223 121322 131222 122213 122312 132212 221213 221312 231212 112232 122132 122231 113222 123122 123221 223211 221132 '
+  + '221231 213212 223112 312131 311222 321122 321221 312212 322112 322211 212123 212321 232121 111323 131123 131321 112313 132113 132311 211313 '
+  + '231113 231311 112133 112331 132131 113123 113321 133121 313121 211331 231131 213113 213311 213131 311123 311321 331121 312113 312311 332111 '
+  + '314111 221411 431111 111224 111422 121124 121421 141122 141221 112214 112412 122114 122411 142112 142211 241211 221114 413111 241112 134111 '
+  + '111242 121142 121241 114212 124112 124211 411212 421112 421211 212141 214121 412121 111143 111341 131141 114113 114311 411113 411311 113141 '
+  + '114131 311141 411131 211412 211214 211232 2331112').split(' ');
+
+const C128_START_B = 104; const C128_START_C = 105; const C128_CODE_C = 99; const C128_CODE_B = 100; const C128_STOP = 106;
+
+// Plain ASCII (space to ~) up to 40 characters.
+const isCode128 = (s) => /^[\x20-\x7e]{1,40}$/.test(s);
+
+// Symbol values for a text. Digit pairs use the compact subset C; everything else uses subset B, switching
+// between them where a run of 4 or more digits makes it shorter.
+function code128Values(text) {
+  const v = [];
+  let i = 0; let set = null;
+  const digitRun = (at) => { let n = 0; while (/\d/.test(text[at + n] || '')) n++; return n; };
+  while (i < text.length) {
+    const run = digitRun(i);
+    const useC = run >= 4 || (run >= 2 && run === text.length - i && i === 0);
+    if (useC) {
+      if (set !== 'C') { v.push(set === null ? C128_START_C : C128_CODE_C); set = 'C'; }
+      const n = run - (run % 2);
+      for (let k = 0; k < n; k += 2) v.push(Number(text.slice(i + k, i + k + 2)));
+      i += n;
+    } else {
+      if (set !== 'B') { v.push(set === null ? C128_START_B : C128_CODE_B); set = 'B'; }
+      v.push(text.charCodeAt(i) - 32); i++;
+    }
+  }
+  return v;
+}
+
+// 11-module symbols with the check character and stop, as a 0/1 array. null when the text can't be encoded.
+export function code128Modules(code) {
+  const text = String(code ?? '').trim();
+  if (!isCode128(text)) return null;
+  const v = code128Values(text);
+  const sum = v.reduce((acc, val, idx) => acc + (idx === 0 ? val : val * idx), 0);
+  v.push(sum % 103, C128_STOP);
+  const bits = [];
+  for (const val of v) {
+    [...C128[val]].forEach((w, k) => { for (let n = 0; n < Number(w); n++) bits.push(k % 2 === 0 ? 1 : 0); });
+  }
+  return { code: text, bits };
+}
+
+export function code128Svg(code, { color = '#000' } = {}) {
+  const m = code128Modules(code);
+  if (!m) return '<div class="small text-danger">Invalid barcode</div>';
+  const quiet = 10;
+  // Short codes get wider bars so they scan as easily as an EAN-13.
+  const k = m.bits.length + 2 * quiet < 70 ? 2 : 1;
+  const W = (m.bits.length + 2 * quiet) * k;
+  const rects = [];
+  for (let i = 0; i < m.bits.length;) {
+    if (!m.bits[i]) { i++; continue; }
+    let j = i;
+    while (j < m.bits.length && m.bits[j]) j++;
+    rects.push(`<rect x="${(i + quiet) * k}" y="0" width="${(j - i) * k}" height="52"/>`);
+    i = j;
+  }
+  const fs = Math.min(11, Math.max(8, W / Math.max(m.code.length, 6) * 1.6));
+  const text = `<text x="${W / 2}" y="64" font-size="${fs.toFixed(1)}" font-family="monospace" text-anchor="middle" fill="${color}">${m.code.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</text>`;
+  return `<svg class="ean" viewBox="0 0 ${W} 68" preserveAspectRatio="xMidYMid meet" style="width:100%;height:100%" role="img" aria-label="Barcode ${m.code.replace(/"/g, '')}"><g fill="${color}">${rects.join('')}</g>${text}</svg>`;
+}
+
+// What to print for a product's barcode: EAN-13 when it is one, otherwise Code 128, otherwise nothing.
+export function barcodeKind(code) {
+  if (normaliseEan13(code)) return 'ean13';
+  return code128Modules(code) ? 'code128' : null;
+}
+
+export function barcodeSvg(code, opts) {
+  return barcodeKind(code) === 'ean13' ? ean13Svg(code, opts) : code128Svg(code, opts);
+}
+
+// TSPL BARCODE for either kind; returns { cmd, width } in dots, so the caller can centre it.
+export function tsplBarcode(x0, y, code, { height = 60, narrow = 2, maxWidth = 400 } = {}) {
+  const kind = barcodeKind(code);
+  if (!kind) return null;
+  if (kind === 'ean13') {
+    const c = normaliseEan13(code);
+    return { width: 95 * narrow, cmd: (x) => `BARCODE ${x},${y},"EAN13",${height},1,0,${narrow},${narrow * 2},"${c}"` };
+  }
+  const m = code128Modules(code);
+  let n = narrow;
+  while (n > 1 && (m.bits.length + 20) * n > maxWidth) n--;
+  const text = m.code.replace(/"/g, "'");
+  return { width: m.bits.length * n, cmd: (x) => `BARCODE ${x},${y},"128",${height},1,0,${n},${n * 2},"${text}"` };
 }
