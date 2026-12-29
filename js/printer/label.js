@@ -10,6 +10,8 @@ import { sectionName } from '../garment/presets.js';
 
 export const DEFAULT_LABEL = {
   size: '50x25', w: 50, h: 25, scale: 100, border: true, shopName: '', copies: 1,
+  // Printer fine-tuning: shift the print right/down in mm, barcode bar width in dots (0 = fit the label), darkness 1-15.
+  offsetX: 0, offsetY: 0, barWidth: 0, density: 8,
   fields: { shop: true, brand: false, style: true, gender: false, color: true, size: true, sku: false, price: true, barcode: true },
 };
 
@@ -66,7 +68,9 @@ export function labelHTML(p, tpl = labelTemplate()) {
   const price = lines.filter((l) => l.kind === 'price')
     .map((l) => `<div class="lbl-price" style="font-size:${(FONT.price * k).toFixed(2)}pt">${esc(l.text)}</div>`).join('');
   const bc = showBarcode(p, tpl) ? `<div class="lbl-bc">${barcodeSvg(p.barcode)}</div>` : '';
-  return `<div class="lbl ${tpl.border ? 'lbl-b' : ''}" style="width:${tpl.w}mm;height:${tpl.h}mm">
+  const ox = Math.max(0, Number(tpl.offsetX) || 0); const oy = Math.max(0, Number(tpl.offsetY) || 0);
+  const shift = ox || oy ? `;padding-left:${(1.6 + ox).toFixed(1)}mm;padding-top:${(1.2 + oy).toFixed(1)}mm` : '';
+  return `<div class="lbl ${tpl.border ? 'lbl-b' : ''}" style="width:${tpl.w}mm;height:${tpl.h}mm${shift}">
     <div class="lbl-top"><div class="lbl-info">${info}</div>${price ? `<div class="lbl-prices">${price}</div>` : ''}</div>${bc}</div>`;
 }
 
@@ -85,7 +89,11 @@ const CHAR_W = { 1: 8, 2: 12, 3: 16 }; // TSPL built-in font cell widths in dots
 const CHAR_H = { 1: 12, 2: 20, 3: 24 };
 export function labelTSPL(items, tpl = labelTemplate()) {
   const W = dots(tpl.w); const H = dots(tpl.h);
-  const cmds = [`SIZE ${tpl.w} mm,${tpl.h} mm`, 'GAP 2 mm,0 mm', 'DIRECTION 1', 'REFERENCE 0,0', 'OFFSET 0 mm', 'SPEED 4', 'DENSITY 8'];
+  const ox = dots(Math.max(0, Number(tpl.offsetX) || 0)); const oy = dots(Math.max(0, Number(tpl.offsetY) || 0));
+  // Everything is laid out inside the area left after the shift, so a shifted print is never cut off.
+  const aw = W - ox; const ah = H - oy;
+  const density = Math.max(1, Math.min(15, Math.round(Number(tpl.density) || 8)));
+  const cmds = [`SIZE ${tpl.w} mm,${tpl.h} mm`, 'GAP 2 mm,0 mm', 'DIRECTION 1', `REFERENCE ${ox},${oy}`, 'OFFSET 0 mm', 'SPEED 4', `DENSITY ${density}`];
   const clean = (s) => asciiSafe(s).replace(/"/g, "'");
   const pad = 8;
   const k = (Number(tpl.scale) || 100) / 100;
@@ -95,12 +103,12 @@ export function labelTSPL(items, tpl = labelTemplate()) {
     const prices = lines.filter((l) => l.kind === 'price');
     // Price on the right of the top row, in the largest font that fits, then the info column gets the rest.
     let priceFont = '3'; let priceText = prices.map((l) => clean(l.text)).join(' ');
-    if (priceText.length * CHAR_W[3] > W * 0.45) priceFont = '2';
+    if (priceText.length * CHAR_W[3] > aw * 0.45) priceFont = '2';
     const priceW = priceText.length * CHAR_W[priceFont];
-    const infoW = W - 2 * pad - (priceText ? priceW + 6 : 0);
+    const infoW = aw - 2 * pad - (priceText ? priceW + 6 : 0);
     for (let c = 0; c < Math.max(1, Math.min(999, copies || 1)); c++) {
       const block = ['CLS'];
-      if (tpl.border) block.push(`BOX 2,2,${W - 2},${H - 2},2`);
+      if (tpl.border) block.push(`BOX 2,2,${aw - 2},${ah - 2},2`);
       let y = 6;
       for (const l of info) {
         // Step the font down for long names, then truncate, so text never runs into the price.
@@ -112,11 +120,12 @@ export function labelTSPL(items, tpl = labelTemplate()) {
         block.push(`TEXT ${pad},${y},"${font}",0,1,1,"${text}"`);
         y += Math.round((CHAR_H[font] + 4) * k);
       }
-      if (priceText) block.push(`TEXT ${W - pad - priceW},6,"${priceFont}",0,1,1,"${priceText}"`);
+      if (priceText) block.push(`TEXT ${aw - pad - priceW},6,"${priceFont}",0,1,1,"${priceText}"`);
       if (showBarcode(product, tpl)) {
-        const bcH = Math.max(40, H - y - 24);
-        const bc = tsplBarcode(0, y + 2, product.barcode, { height: bcH, narrow: 2, maxWidth: W - 2 * pad });
-        if (bc) block.push(bc.cmd(Math.max(pad, Math.round((W - bc.width) / 2))));
+        // The printer adds the readable digits under the bars (about 34 dots), so leave room for them.
+        const bcH = Math.max(32, ah - y - 8 - 34);
+        const bc = tsplBarcode(y + 2, product.barcode, { height: bcH, narrow: Number(tpl.barWidth) || 0, maxWidth: aw - 2 * pad });
+        if (bc) block.push(bc.cmd(Math.max(pad, Math.round((aw - bc.width) / 2))));
       }
       block.push('PRINT 1,1');
       cmds.push(...block);

@@ -53,6 +53,15 @@ function layout() {
           <div class="col-12"><label class="form-label">Show on label</label>
             <div class="field-toggles">${FIELDS.map(([k, label]) => `<input type="checkbox" class="btn-check f-field" id="lf-${k}" data-f="${k}" ${tpl.fields[k] ? 'checked' : ''}><label class="btn btn-sm btn-outline-primary" for="lf-${k}">${label}</label>`).join('')}</div></div>
           <div class="col-12"><div class="form-check form-switch"><input class="form-check-input f-border" type="checkbox" id="lf-border" ${tpl.border ? 'checked' : ''}><label class="form-check-label" for="lf-border">Dashed cut line around label</label></div></div>
+          <div class="col-12"><details class="tune" ${tpl.offsetX || tpl.offsetY || tpl.barWidth || (tpl.density && tpl.density !== 8) ? 'open' : ''}>
+            <summary class="form-label mb-2" style="cursor:pointer"><i class="bi bi-wrench-adjustable me-1"></i>Printer fine-tuning</summary>
+            <div class="row g-2">
+              <div class="col-6"><label class="form-label small">Move right (mm)</label><input type="number" min="0" max="15" step="0.5" class="form-control f-ox" value="${tpl.offsetX || 0}"></div>
+              <div class="col-6"><label class="form-label small">Move down (mm)</label><input type="number" min="0" max="15" step="0.5" class="form-control f-oy" value="${tpl.offsetY || 0}"></div>
+              <div class="col-6"><label class="form-label small">Barcode bars</label><select class="form-select f-barw">${[[0, 'Auto (fit label)'], [1, 'Thin'], [2, 'Medium'], [3, 'Thick'], [4, 'Extra thick']].map(([v, l]) => `<option value="${v}" ${Number(tpl.barWidth || 0) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+              <div class="col-6"><label class="form-label small d-flex justify-content-between">Darkness <span class="dens-v">${tpl.density || 8}</span></label><input type="range" class="form-range f-dens" min="1" max="15" step="1" value="${tpl.density || 8}"></div>
+              <div class="col-12 form-text mt-0">Use these if a printed label sits too high or too far left, or the barcode looks too small or too pale. They apply to direct printing (USB, Bluetooth, RawBT); Move right and down also shift browser printing.</div>
+            </div></details></div>
         </div>
       </section>
 
@@ -154,6 +163,11 @@ function bind() {
   $root.on('input', '.f-scale', function () { tpl.scale = Number(this.value); $root.find('.scale-v').text(`${tpl.scale}%`); saveTemplate(); drawPreview(); });
   $root.on('change', '.f-field', function () { tpl.fields[this.dataset.f] = this.checked; saveTemplate(); drawPreview(); });
   $root.on('change', '.f-border', function () { tpl.border = this.checked; saveTemplate(); drawPreview(); });
+  const mm = (v) => Math.min(15, Math.max(0, Number(v) || 0));
+  $root.on('input change', '.f-ox', function () { tpl.offsetX = mm(this.value); saveTemplate(); drawPreview(); });
+  $root.on('input change', '.f-oy', function () { tpl.offsetY = mm(this.value); saveTemplate(); drawPreview(); });
+  $root.on('change', '.f-barw', function () { tpl.barWidth = Number(this.value) || 0; saveTemplate(); });
+  $root.on('input', '.f-dens', function () { tpl.density = Number(this.value) || 8; $root.find('.dens-v').text(tpl.density); saveTemplate(); });
 
   $root.on('input', '.lq', debounce(function () {
     const q = this.value.trim();

@@ -144,17 +144,22 @@ export function barcodeSvg(code, opts) {
   return barcodeKind(code) === 'ean13' ? ean13Svg(code, opts) : code128Svg(code, opts);
 }
 
-// TSPL BARCODE for either kind; returns { cmd, width } in dots, so the caller can centre it.
-export function tsplBarcode(x0, y, code, { height = 60, narrow = 2, maxWidth = 400 } = {}) {
+// TSPL BARCODE for either kind; returns { cmd(x), width, narrow } with width in dots, so the caller can centre it.
+// narrow = dots per thinnest bar; 0 picks the widest that fits maxWidth (about 25 mm of bars on a 50 mm label is
+// too small to scan reliably, so the default aims to fill the label).
+export function tsplBarcode(y, code, { height = 60, narrow = 0, maxWidth = 400 } = {}) {
   const kind = barcodeKind(code);
   if (!kind) return null;
+  // Modules across, including the quiet zone each side (EAN-13 also prints its first digit to the left).
+  const modules = kind === 'ean13' ? 95 : code128Modules(code).bits.length;
+  const quiet = kind === 'ean13' ? 14 : 20;
+  // Never wider than the label, even when a thicker bar was chosen by hand.
+  const fit = Math.max(1, Math.floor(maxWidth / (modules + quiet)));
+  const n = narrow ? Math.min(narrow, fit) : Math.min(5, fit);
   if (kind === 'ean13') {
     const c = normaliseEan13(code);
-    return { width: 95 * narrow, cmd: (x) => `BARCODE ${x},${y},"EAN13",${height},1,0,${narrow},${narrow * 2},"${c}"` };
+    return { narrow: n, width: 95 * n, cmd: (x) => `BARCODE ${x},${y},"EAN13",${height},1,0,${n},${n * 2},"${c}"` };
   }
-  const m = code128Modules(code);
-  let n = narrow;
-  while (n > 1 && (m.bits.length + 20) * n > maxWidth) n--;
-  const text = m.code.replace(/"/g, "'");
-  return { width: m.bits.length * n, cmd: (x) => `BARCODE ${x},${y},"128",${height},1,0,${n},${n * 2},"${text}"` };
+  const text = String(code).trim().replace(/"/g, "'");
+  return { narrow: n, width: modules * n, cmd: (x) => `BARCODE ${x},${y},"128",${height},1,0,${n},${n * 2},"${text}"` };
 }
